@@ -17,7 +17,7 @@ A clock whose current time is drawn by Fourier epicycles: chained rotating circl
 | Interaction | Hover highlights a circle on canvas and table. Click zooms in and follows it. Esc / click again / drag releases. Wheel/pinch zoom, drag pan |
 | Style | Colours (bg, circles, trail, highlight), line widths (circles, trail), theme presets (incl. STRAY black/white/red), ghost fill toggle (off by default) |
 | Readability | **Partial**: only the current trace is drawn (no ghost, no persisted previous minute) |
-| Chain mode | Both kept as a user-selectable setting: **per group** (HH, `:`, MM; default) and **one chain**. Circle budget split across chains by path length; on rollover only changed groups rebuild |
+| Chain mode | Both kept as a user-selectable setting: **one chain** (default for now) and **per group** (HH, `:`, MM). Circle budget split across chains by path length; on rollover only changed groups rebuild |
 | Layout | Anything for v1, polish later |
 
 ## Open

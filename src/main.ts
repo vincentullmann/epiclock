@@ -14,7 +14,7 @@ const FONT_URL = `${import.meta.env.BASE_URL}NotoSans-Bold-digits.ttf`
 const MAX_CIRCLES = 1024
 const TARGET_SAMPLES = 1024 // samples for a whole "00:00" string; groups get their length share
 
-const state = { chain: 'group' as ChainMode, count: 150 }
+const state = { chain: 'one' as ChainMode, count: 150 }
 
 const app = document.querySelector<HTMLDivElement>('#app')!
 app.innerHTML = `
@@ -22,7 +22,7 @@ app.innerHTML = `
     <canvas id="c"></canvas>
     <div id="ctl">
       <label>circles <input id="count" type="range" min="3" max="${MAX_CIRCLES}" value="${state.count}" /> <span id="countv">${state.count}</span></label>
-      <label>chains <select id="chain"><option value="group">per group</option><option value="one">one chain</option></select></label>
+      <label>chains <select id="chain"><option value="one">one chain</option><option value="group">per group</option></select></label>
       <button id="fit">Fit</button>
       <button id="ptoggle">circles table</button>
     </div>
