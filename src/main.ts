@@ -1,10 +1,10 @@
 // PROTOTYPE (#2): readability x chain-mode toggles + time acceleration. Winners get adopted in #3, the rest deleted.
 import './style.css'
 import opentype from 'opentype.js'
-import { buildChain, contourLength, groupRanges, splitBudget, type Chain, type ChainMode } from './chains.ts'
+import { buildChain, contourLength, chainPeriod, groupRanges, splitBudget, type Chain, type ChainMode } from './chains.ts'
 import { chain as chainCentres, evaluate } from './dft.ts'
 import { commandsToContours, normalize, type Contours, type PathCommand } from './path.ts'
-import { formatHHMM, minuteProgress } from './time.ts'
+import { formatHHMM, hourProgress, minuteProgress } from './time.ts'
 
 type Readability = 'ghost' | 'persist' | 'partial'
 
@@ -27,9 +27,9 @@ app.innerHTML = `
   <div id="ctl">
     <label>circles <input id="count" type="range" min="3" max="${MAX_CIRCLES}" value="${state.count}" /> <span id="countv">${state.count}</span></label>
     <label>readability <select id="read"><option value="ghost">ghost + trace</option><option value="persist">persist</option><option value="partial">partial</option></select></label>
-    <label>chains <select id="chain"><option value="one">one chain</option><option value="group">per group</option></select></label>
+    <label>chains <select id="chain"><option value="one">one chain</option><option value="group">per group</option><option value="hm">hours + minutes</option></select></label>
     <label>speed <select id="speed"><option>1</option><option>10</option><option>30</option><option>60</option></select>x</label>
-    <button id="jump">jump to :55</button>
+    <button id="jump">jump to :55</button> <button id="jumph">jump to hh:59:55</button>
     <span id="clock"></span>
   </div>
 `
@@ -111,6 +111,12 @@ $('jump').addEventListener('click', () => {
   anchorR = performance.now()
 })
 
+$('jumph').addEventListener('click', () => {
+  const d = now()
+  anchorV = new Date(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), 59, 55).getTime()
+  anchorR = performance.now()
+})
+
 function resize() {
   const dpr = window.devicePixelRatio || 1
   canvas.width = Math.round(window.innerWidth * dpr)
@@ -135,7 +141,7 @@ function frame() {
   const str = formatHHMM(d)
   if (str !== text) rebuild(str)
   applyCounts()
-  const t = minuteProgress(d)
+  const tMin = minuteProgress(d), tHour = hourProgress(d)
   $('clock').textContent = `${str}:${String(d.getSeconds()).padStart(2, '0')}`
 
   const dpr = window.devicePixelRatio || 1
@@ -151,6 +157,7 @@ function frame() {
   const thick = Math.max(1.5, 2 * dpr) / scale
 
   chains.forEach((c, ci) => {
+    const t = chainPeriod(state.chain, ci) === 'hour' ? tHour : tMin
     const centres = chainCentres(c.terms, t, c.count)
     ctx.lineWidth = thin
     ctx.strokeStyle = 'rgba(255,255,255,0.2)'

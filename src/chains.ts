@@ -1,11 +1,17 @@
 import { dft, type Term } from './dft.ts'
 import { samplePath, type Contours, type Pt } from './path.ts'
 
-export type ChainMode = 'one' | 'group'
+export type ChainMode = 'one' | 'group' | 'hm'
+export type Period = 'hour' | 'minute'
 
 /** Split a time string into groups of char indices: one chain, or HH / : / MM (split at separators). */
 export function groupRanges(text: string, mode: ChainMode): [number, number][] {
   if (mode === 'one') return [[0, text.length]]
+  if (mode === 'hm') {
+    // hours chain, and minutes chain carrying the colon so it redraws every minute
+    const c = text.indexOf(':')
+    return c < 0 ? [[0, text.length]] : [[0, c], [c, text.length]]
+  }
   const out: [number, number][] = []
   let start = 0
   for (let i = 0; i < text.length; i++) {
@@ -17,6 +23,11 @@ export function groupRanges(text: string, mode: ChainMode): [number, number][] {
   }
   if (start < text.length) out.push([start, text.length])
   return out
+}
+
+/** How often a chain's group completes one loop. Only the hours chain of 'hm' is hourly. */
+export function chainPeriod(mode: ChainMode, groupIndex: number): Period {
+  return mode === 'hm' && groupIndex === 0 ? 'hour' : 'minute'
 }
 
 /** Split `total` across groups proportionally to weight (largest remainder), each at least `min`. Sums to total. */
