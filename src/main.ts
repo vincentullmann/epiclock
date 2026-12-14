@@ -180,8 +180,12 @@ window.addEventListener('keydown', (e) => {
   if (next && next.chain === order[cur].chain) store.select(next.id) // stays within the group
 })
 
-// selecting a circle sets the zoom to frame it; the follow itself runs per frame
+// selecting a circle (click, table row, arrow key) sets the zoom to frame it; the follow itself runs per frame.
+// Only a change of the *selection* does this: hover changes fire the store too and must not touch the camera.
+let lastSelected: string | null = null
 store.subscribe((s) => {
+  if (s.selected === lastSelected) return
+  lastSelected = s.selected
   if (!s.selected) { zoomGoal = null; return }
   const c = drawn.find((d) => d.id === s.selected)
   if (c) zoomGoal = followZoomFor(c.r, baseScale(), cssW, cssH)
