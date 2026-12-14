@@ -193,7 +193,9 @@ store.subscribe((s) => {
 })
 canvas.addEventListener('pointermove', () => { canvas.style.cursor = store.get().hover ? 'pointer' : 'default' })
 
-const HIGHLIGHT = '#ff3b30'
+const RING = '#ff3b30' // circle outline on hover / click
+const ARM = '#22c55e' // circle radius arm (+ centre dot) on hover / click
+const SHAPE = '#3b82f6' // the drawn shape (digits) while a circle is hovered
 
 // pause: freeze the clock; on resume the lost time is subtracted so the clock continues where it stopped
 let pausedAt: number | null = null
@@ -273,7 +275,7 @@ function frame(nowMs: number) {
     // partial: only the trace so far; pen-up segments are not drawn
     const idx = Math.floor(t * c.samples)
     ctx.lineWidth = 2 * px
-    ctx.strokeStyle = '#fff'
+    ctx.strokeStyle = store.get().hover ? SHAPE : '#fff'
     ctx.beginPath()
     for (let i = 0; i < idx; i++) {
       if (c.penUp[i]) continue
@@ -301,14 +303,14 @@ function frame(nowMs: number) {
   }
   if (selected) strength.set(selected, 1)
   const byId = new Map(drawn.map((c) => [c.id, c]))
-  ctx.fillStyle = HIGHLIGHT
-  ctx.strokeStyle = HIGHLIGHT
   for (const [id, a] of strength) {
     const c = byId.get(id)
     if (!c) continue
     ctx.globalAlpha = a
     ctx.lineWidth = 2 * px
+    ctx.strokeStyle = RING
     ctx.beginPath(); ctx.arc(c.cx, c.cy, c.r, 0, 2 * Math.PI); ctx.stroke()
+    ctx.strokeStyle = ctx.fillStyle = ARM
     ctx.beginPath(); ctx.moveTo(c.cx, c.cy); ctx.lineTo(c.tipX, c.tipY); ctx.stroke()
     ctx.beginPath(); ctx.arc(c.cx, c.cy, 3 * px, 0, 2 * Math.PI); ctx.fill()
   }

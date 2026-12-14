@@ -47,7 +47,7 @@ export function createTable(root: HTMLElement, store: SelectionStore) {
       if (!a) break
       for (const tr of [order[h - d], order[h + d]]) {
         if (!tr || chainOf[order.indexOf(tr)] !== chainOf[h] || tr.classList.contains('sel')) continue
-        tr.style.background = `rgba(255,59,48,${(a * 0.6).toFixed(3)})`
+        tr.style.background = `rgba(59,130,246,${(a * 0.6).toFixed(3)})`
         tinted.push(tr)
       }
     }
