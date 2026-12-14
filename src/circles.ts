@@ -35,12 +35,37 @@ export const rpm = (freq: number, periodSec = 60) => (freq * 60) / periodSec
  * pixels in radius are not pickable. `pxPerUnit` converts world units to screen pixels.
  */
 export function pickCircle(circles: DrawnCircle[], wx: number, wy: number, pxPerUnit: number, tolPx = 6, minPx = 4): DrawnCircle | null {
-  let best: DrawnCircle | null = null
-  let bestD = tolPx
+  return pickRing(circles, wx, wy, pxPerUnit, tolPx, minPx)?.circle ?? null
+}
+
+export interface Hit { circle: DrawnCircle; dist: number }
+
+/** Like pickCircle but also returns the screen-pixel distance to the ring. */
+export function pickRing(circles: DrawnCircle[], wx: number, wy: number, pxPerUnit: number, tolPx = 6, minPx = 4): Hit | null {
+  let best: Hit | null = null
   for (const c of circles) {
     if (c.r * pxPerUnit < minPx) continue
-    const d = Math.abs(Math.hypot(wx - c.cx, wy - c.cy) - c.r) * pxPerUnit
-    if (d <= bestD) { best = c; bestD = d }
+    const dist = Math.abs(Math.hypot(wx - c.cx, wy - c.cy) - c.r) * pxPerUnit
+    if (dist <= tolPx && (!best || dist < best.dist)) best = { circle: c, dist }
+  }
+  return best
+}
+
+/** Distance from point p to segment ab (any consistent unit). */
+export function distToSegment(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
+  const dx = bx - ax, dy = by - ay
+  const len2 = dx * dx + dy * dy
+  const t = len2 === 0 ? 0 : Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len2))
+  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy))
+}
+
+/** Nearest radius arm (centre to tip) within `tolPx`; arms shorter than `minPx` on screen are not pickable. */
+export function pickArm(circles: DrawnCircle[], wx: number, wy: number, pxPerUnit: number, tolPx = 6, minPx = 4): Hit | null {
+  let best: Hit | null = null
+  for (const c of circles) {
+    if (c.r * pxPerUnit < minPx) continue
+    const dist = distToSegment(wx, wy, c.cx, c.cy, c.tipX, c.tipY) * pxPerUnit
+    if (dist <= tolPx && (!best || dist < best.dist)) best = { circle: c, dist }
   }
   return best
 }

@@ -2,7 +2,7 @@ import './style.css'
 import opentype from 'opentype.js'
 import { buildChain, contourLength, groupRanges, splitBudget, type Chain, type ChainMode } from './chains.ts'
 import { followStep, followZoomFor, fitCamera, panBy, zoomAt, type Camera } from './camera.ts'
-import { circleId, falloff, pickCircle, type DrawnCircle } from './circles.ts'
+import { circleId, distToSegment, falloff, pickArm, pickRing, type DrawnCircle } from './circles.ts'
 import { chain as chainCentres, evaluate } from './dft.ts'
 import { commandsToContours, normalize, type Contours, type PathCommand } from './path.ts'
 import { createSelectionStore } from './store.ts'
@@ -43,6 +43,7 @@ let cam: Camera = fitCamera()
 let zoomGoal: number | null = null
 let drawn: DrawnCircle[] = []
 let tableDirty = true
+let lastT = 0 // loop position of the last frame, for hit-testing the drawn trace
 let order: DrawnCircle[] = [] // the table's order: by group, then radius descending
 let cssW = 1, cssH = 1
 const baseScale = () => (0.85 * cssW) / WIDTH // px per world unit at zoom 1
@@ -117,9 +118,27 @@ const toWorld = (p: { x: number; y: number }) => {
   const k = baseScale() * cam.zoom
   return { x: cam.x + (p.x - cssW / 2) / k, y: cam.y + (p.y - cssH / 2) / k }
 }
-const pickAt = (p: { x: number; y: number }) => {
+type Target = { kind: 'ring' | 'arm'; circle: DrawnCircle } | { kind: 'shape' } | null
+/** What the pointer is over: the nearest of a circle outline, a radius arm, or the drawn digits. */
+function pickTarget(p: { x: number; y: number }): Target {
   const w = toWorld(p)
-  return pickCircle(drawn, w.x, w.y, baseScale() * cam.zoom)
+  const ppu = baseScale() * cam.zoom
+  const ring = pickRing(drawn, w.x, w.y, ppu)
+  const arm = pickArm(drawn, w.x, w.y, ppu)
+  let best: { dist: number; target: Target } | null = null
+  if (ring) best = { dist: ring.dist, target: { kind: 'ring', circle: ring.circle } }
+  if (arm && (!best || arm.dist <= best.dist)) best = { dist: arm.dist, target: { kind: 'arm', circle: arm.circle } }
+  if (!best || best.dist > 3) { // the drawing only wins when it is clearly closer than any circle line
+    for (const c of chains) {
+      const idx = Math.floor(lastT * c.samples)
+      for (let i = 0; i < idx; i++) {
+        if (c.penUp[i]) continue
+        const dist = distToSegment(w.x, w.y, c.trail[i].x, c.trail[i].y, c.trail[i + 1].x, c.trail[i + 1].y) * ppu
+        if (dist <= 6 && (!best || dist < best.dist)) best = { dist, target: { kind: 'shape' } }
+      }
+    }
+  }
+  return best?.target ?? null
 }
 function release() { zoomGoal = null; store.select(null) }
 
@@ -141,7 +160,13 @@ canvas.addEventListener('pointermove', (e) => {
   const p = local(e)
   const prev = pointers.get(e.pointerId)
   if (!prev) {
-    if (e.pointerType === 'mouse') store.setHover(pickAt(p)?.id ?? null)
+    if (e.pointerType === 'mouse') {
+      const t = pickTarget(p)
+      if (!t) store.setHover(null)
+      else if (t.kind === 'shape') store.setHover(null, 'shape')
+      else if (t.kind === 'arm') store.setHover(null, 'arm')
+      else store.setHover(t.circle.id, 'ring')
+    }
     return
   }
   if (pointers.size === 1) {
@@ -163,8 +188,8 @@ const up = (e: PointerEvent) => {
   const wasClick = pointers.size === 1 && !moved
   pointers.delete(e.pointerId)
   if (!wasClick) return
-  const hit = pickAt(local(e))
-  if (hit) store.toggleSelect(hit.id)
+  const hit = pickTarget(local(e))
+  if (hit && hit.kind !== 'shape') store.toggleSelect(hit.circle.id) // click on an outline or arm follows that circle
 }
 canvas.addEventListener('pointerup', up)
 canvas.addEventListener('pointercancel', (e) => pointers.delete(e.pointerId))
@@ -191,11 +216,11 @@ store.subscribe((s) => {
   const c = drawn.find((d) => d.id === s.selected)
   if (c) zoomGoal = followZoomFor(c.r, baseScale(), cssW, cssH)
 })
-canvas.addEventListener('pointermove', () => { canvas.style.cursor = store.get().hover ? 'pointer' : 'default' })
+canvas.addEventListener('pointermove', () => { canvas.style.cursor = ['ring', 'arm'].includes(store.get().hoverKind ?? '') ? 'pointer' : 'default' })
 
 const RING = '#ff3b30' // circle outline on hover / click
 const ARM = '#22c55e' // circle radius arm (+ centre dot) on hover / click
-const SHAPE = '#3b82f6' // the drawn shape (digits) while a circle is hovered
+const SHAPE = '#3b82f6' // the drawn shape (digits) while the digits are hovered
 
 // pause: freeze the clock; on resume the lost time is subtracted so the clock continues where it stopped
 let pausedAt: number | null = null
@@ -222,6 +247,7 @@ function frame(nowMs: number) {
   if (str !== text) rebuild(str) // minute rollover: only changed groups rebuild, trace restarts
   applyCounts()
   const t = minuteProgress(d)
+  lastT = t
 
   // geometry of every drawn circle at time t
   drawn = []
@@ -275,7 +301,7 @@ function frame(nowMs: number) {
     // partial: only the trace so far; pen-up segments are not drawn
     const idx = Math.floor(t * c.samples)
     ctx.lineWidth = 2 * px
-    ctx.strokeStyle = store.get().hover ? SHAPE : '#fff'
+    ctx.strokeStyle = store.get().hoverKind === 'shape' ? SHAPE : '#fff'
     ctx.beginPath()
     for (let i = 0; i < idx; i++) {
       if (c.penUp[i]) continue
@@ -290,8 +316,19 @@ function frame(nowMs: number) {
     ctx.stroke()
   })
 
-  // hovered circle at full strength, its neighbours in radius order fading out; the followed circle at full strength
-  const { hover, selected } = store.get()
+  // Hover highlights exactly one kind of element:
+  //  - an arm      -> all radius arms (green), nothing else
+  //  - the digits  -> the drawing (blue, above)
+  //  - an outline / table row -> that circle's outline (red) and, for a row, its arm (green), neighbours fading out
+  // The followed circle always shows outline + arm at full strength.
+  const { hover, hoverKind, selected } = store.get()
+  if (hoverKind === 'arm') {
+    ctx.strokeStyle = ARM
+    ctx.lineWidth = 2 * px
+    ctx.beginPath()
+    for (const c of drawn) { ctx.moveTo(c.cx, c.cy); ctx.lineTo(c.tipX, c.tipY) }
+    ctx.stroke()
+  }
   const strength = new Map<string, number>()
   const hi = hover ? order.findIndex((c) => c.id === hover) : -1
   if (hi >= 0) {
@@ -306,10 +343,12 @@ function frame(nowMs: number) {
   for (const [id, a] of strength) {
     const c = byId.get(id)
     if (!c) continue
+    const withArm = id === selected || hoverKind === 'row'
     ctx.globalAlpha = a
     ctx.lineWidth = 2 * px
     ctx.strokeStyle = RING
     ctx.beginPath(); ctx.arc(c.cx, c.cy, c.r, 0, 2 * Math.PI); ctx.stroke()
+    if (!withArm) continue
     ctx.strokeStyle = ctx.fillStyle = ARM
     ctx.beginPath(); ctx.moveTo(c.cx, c.cy); ctx.lineTo(c.tipX, c.tipY); ctx.stroke()
     ctx.beginPath(); ctx.arc(c.cx, c.cy, 3 * px, 0, 2 * Math.PI); ctx.fill()

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { circleId, falloff, pickCircle, rpm, type DrawnCircle } from './circles.ts'
+import { circleId, distToSegment, falloff, pickArm, pickCircle, rpm, type DrawnCircle } from './circles.ts'
 import { createSelectionStore } from './store.ts'
 
 const circ = (id: string, cx: number, cy: number, r: number): DrawnCircle =>
@@ -32,6 +32,19 @@ describe('circles', () => {
     expect(pickCircle([circ('s', 0, 0, 1)], 1, 0, 1, 6, 4)).toBeNull()
     expect(pickCircle([circ('s', 0, 0, 1)], 1, 0, 10, 6, 4)?.id).toBe('s')
     expect(pickCircle([circ('a', 0, 0, 100)], 102, 0, 10, 6)).toBeNull() // 20 px away
+  })
+})
+
+describe('arms', () => {
+  it('distToSegment clamps to the endpoints', () => {
+    expect(distToSegment(5, 3, 0, 0, 10, 0)).toBe(3)
+    expect(distToSegment(-3, 4, 0, 0, 10, 0)).toBe(5)
+  })
+  it('picks the arm near its line, not the ring', () => {
+    const c = circ('a', 0, 0, 100) // arm runs (0,0)->(100,0)
+    expect(pickArm([c], 50, 2, 1)?.circle.id).toBe('a')
+    expect(pickArm([c], 50, 20, 1)).toBeNull()
+    expect(pickArm([c], 0, 100, 1)).toBeNull() // on the ring, away from the arm
   })
 })
 
