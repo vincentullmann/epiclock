@@ -23,6 +23,7 @@ app.innerHTML = `
     <div id="ctl">
       <label>circles <input id="count" type="range" min="3" max="${MAX_CIRCLES}" value="${state.count}" /> <span id="countv">${state.count}</span></label>
       <label>chains <select id="chain"><option value="one">one chain</option><option value="group">per group</option></select></label>
+      <button id="pause">Pause</button>
       <button id="fit">Fit</button>
       <button id="ptoggle">circles table</button>
     </div>
@@ -193,12 +194,28 @@ store.subscribe((s) => {
 canvas.addEventListener('pointermove', () => { canvas.style.cursor = store.get().hover ? 'pointer' : 'default' })
 
 const HIGHLIGHT = '#ff3b30'
+
+// pause: freeze the clock; on resume the lost time is subtracted so the clock continues where it stopped
+let pausedAt: number | null = null
+let pausedTotal = 0
+const clockNow = () => new Date((pausedAt ?? Date.now()) - pausedTotal)
+function togglePause() {
+  if (pausedAt === null) pausedAt = Date.now()
+  else { pausedTotal += Date.now() - pausedAt; pausedAt = null }
+  $('pause').textContent = pausedAt === null ? 'Pause' : 'Play'
+}
+$('pause').addEventListener('click', (e) => { togglePause(); (e.currentTarget as HTMLElement).blur() }) // blur: space must not re-trigger the focused button
+window.addEventListener('keydown', (e) => {
+  if (e.key !== ' ' || (e.target as HTMLElement).tagName === 'INPUT' || (e.target as HTMLElement).tagName === 'SELECT') return
+  e.preventDefault()
+  togglePause()
+})
 let lastFrame = performance.now()
 
 function frame(nowMs: number) {
   const dt = Math.min(0.1, (nowMs - lastFrame) / 1000)
   lastFrame = nowMs
-  const d = new Date()
+  const d = clockNow()
   const str = formatHHMM(d)
   if (str !== text) rebuild(str) // minute rollover: only changed groups rebuild, trace restarts
   applyCounts()
