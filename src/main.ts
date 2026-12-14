@@ -1,8 +1,12 @@
 import './style.css'
 import opentype from 'opentype.js'
 import { buildChain, contourLength, groupRanges, splitBudget, type Chain, type ChainMode } from './chains.ts'
+import { followStep, followZoomFor, fitCamera, panBy, zoomAt, type Camera } from './camera.ts'
+import { circleId, pickCircle, type DrawnCircle } from './circles.ts'
 import { chain as chainCentres, evaluate } from './dft.ts'
 import { commandsToContours, normalize, type Contours, type PathCommand } from './path.ts'
+import { createSelectionStore } from './store.ts'
+import { createTable } from './table.ts'
 import { formatHHMM, minuteProgress } from './time.ts'
 
 const WIDTH = 1000 // normalised text width in path units
@@ -14,11 +18,16 @@ const state = { chain: 'group' as ChainMode, count: 150 }
 
 const app = document.querySelector<HTMLDivElement>('#app')!
 app.innerHTML = `
-  <canvas id="c"></canvas>
-  <div id="ctl">
-    <label>circles <input id="count" type="range" min="3" max="${MAX_CIRCLES}" value="${state.count}" /> <span id="countv">${state.count}</span></label>
-    <label>chains <select id="chain"><option value="group">per group</option><option value="one">one chain</option></select></label>
+  <div id="stage">
+    <canvas id="c"></canvas>
+    <div id="ctl">
+      <label>circles <input id="count" type="range" min="3" max="${MAX_CIRCLES}" value="${state.count}" /> <span id="countv">${state.count}</span></label>
+      <label>chains <select id="chain"><option value="group">per group</option><option value="one">one chain</option></select></label>
+      <button id="fit">Fit</button>
+      <button id="ptoggle">circles table</button>
+    </div>
   </div>
+  <aside id="panel"></aside>
 `
 const $ = <T extends HTMLElement>(id: string) => document.querySelector<T>('#' + id)!
 const canvas = $<HTMLCanvasElement>('c')
@@ -26,6 +35,15 @@ const ctx = canvas.getContext('2d')!
 const slider = $<HTMLInputElement>('count')
 const selChain = $<HTMLSelectElement>('chain')
 selChain.value = state.chain
+
+const store = createSelectionStore()
+const table = createTable($('panel'), store)
+let cam: Camera = fitCamera()
+let zoomGoal: number | null = null
+let drawn: DrawnCircle[] = []
+let tableDirty = true
+let cssW = 1, cssH = 1
+const baseScale = () => (0.85 * cssW) / WIDTH // px per world unit at zoom 1
 
 let font: opentype.Font
 let text = ''
@@ -53,6 +71,7 @@ function rebuild(str: string) {
     return old && old.key === g.key && old.samples === samples ? old : buildChain(g.key, g.contours, samples)
   })
   text = str
+  tableDirty = true
 }
 
 /** Split the circle budget across chains by path length; refresh trails whose count changed. */
@@ -62,42 +81,147 @@ function applyCounts() {
     const n = Math.min(counts[i], c.terms.length)
     if (n !== c.count || c.trail.length !== c.samples) {
       c.count = n
+      tableDirty = true
       c.trail = Array.from({ length: c.samples }, (_, k) => evaluate(c.terms, k / c.samples, n))
     }
   })
 }
 
 slider.addEventListener('input', () => { state.count = Number(slider.value); $('countv').textContent = slider.value })
-selChain.addEventListener('change', () => { state.chain = selChain.value as ChainMode; chains = []; text = '' })
+selChain.addEventListener('change', () => { state.chain = selChain.value as ChainMode; chains = []; text = ''; store.select(null) })
+$('fit').addEventListener('click', () => { cam = fitCamera(); zoomGoal = null; store.select(null) })
+$('ptoggle').addEventListener('click', () => document.body.classList.toggle('panel-open'))
+
 
 function resize() {
   const dpr = window.devicePixelRatio || 1
-  canvas.width = Math.round(window.innerWidth * dpr)
-  canvas.height = Math.round(window.innerHeight * dpr)
+  cssW = canvas.clientWidth || 1
+  cssH = canvas.clientHeight || 1
+  canvas.width = Math.round(cssW * dpr)
+  canvas.height = Math.round(cssH * dpr)
 }
-window.addEventListener('resize', resize)
+new ResizeObserver(resize).observe(canvas)
 resize()
 
-function frame() {
+// ---- interaction: wheel/pinch zoom, drag pan, hover, click-to-follow ----
+const pointers = new Map<number, { x: number; y: number }>()
+let downAt: { x: number; y: number } | null = null
+let moved = false
+const local = (e: { clientX: number; clientY: number }) => {
+  const r = canvas.getBoundingClientRect()
+  return { x: e.clientX - r.left, y: e.clientY - r.top }
+}
+const toWorld = (p: { x: number; y: number }) => {
+  const k = baseScale() * cam.zoom
+  return { x: cam.x + (p.x - cssW / 2) / k, y: cam.y + (p.y - cssH / 2) / k }
+}
+const pickAt = (p: { x: number; y: number }) => {
+  const w = toWorld(p)
+  return pickCircle(drawn, w.x, w.y, baseScale() * cam.zoom)
+}
+function release() { zoomGoal = null; store.select(null) }
+
+canvas.addEventListener('wheel', (e) => {
+  e.preventDefault()
+  const p = local(e)
+  cam = zoomAt(cam, Math.exp(-e.deltaY * 0.0015), p.x, p.y, baseScale(), cssW, cssH)
+  zoomGoal = null
+}, { passive: false })
+
+canvas.addEventListener('pointerdown', (e) => {
+  canvas.setPointerCapture(e.pointerId)
+  const p = local(e)
+  pointers.set(e.pointerId, p)
+  if (pointers.size === 1) { downAt = p; moved = false } else moved = true
+})
+canvas.addEventListener('pointermove', (e) => {
+  const p = local(e)
+  const prev = pointers.get(e.pointerId)
+  if (!prev) {
+    if (e.pointerType === 'mouse') store.setHover(pickAt(p)?.id ?? null)
+    return
+  }
+  if (pointers.size === 1) {
+    if (!moved && downAt && Math.hypot(p.x - downAt.x, p.y - downAt.y) > 4) { moved = true; release() } // drag releases follow
+    if (moved) cam = panBy(cam, p.x - prev.x, p.y - prev.y, baseScale())
+  } else if (pointers.size === 2) {
+    const other = [...pointers.entries()].find(([id]) => id !== e.pointerId)![1]
+    const d0 = Math.hypot(prev.x - other.x, prev.y - other.y), d1 = Math.hypot(p.x - other.x, p.y - other.y)
+    const mid = { x: (p.x + other.x) / 2, y: (p.y + other.y) / 2 }
+    const midPrev = { x: (prev.x + other.x) / 2, y: (prev.y + other.y) / 2 }
+    if (d0 > 0) cam = zoomAt(cam, d1 / d0, mid.x, mid.y, baseScale(), cssW, cssH)
+    cam = panBy(cam, mid.x - midPrev.x, mid.y - midPrev.y, baseScale())
+    zoomGoal = null
+  }
+  pointers.set(e.pointerId, p)
+})
+const up = (e: PointerEvent) => {
+  const wasClick = pointers.size === 1 && !moved
+  pointers.delete(e.pointerId)
+  if (!wasClick) return
+  const hit = pickAt(local(e))
+  if (hit) store.toggleSelect(hit.id)
+}
+canvas.addEventListener('pointerup', up)
+canvas.addEventListener('pointercancel', (e) => pointers.delete(e.pointerId))
+canvas.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') store.setHover(null) })
+window.addEventListener('keydown', (e) => { if (e.key === 'Escape') release() })
+
+// selecting a circle sets the zoom to frame it; the follow itself runs per frame
+store.subscribe((s) => {
+  if (!s.selected) { zoomGoal = null; return }
+  const c = drawn.find((d) => d.id === s.selected)
+  if (c) zoomGoal = followZoomFor(c.r, baseScale(), cssW, cssH)
+})
+canvas.addEventListener('pointermove', () => { canvas.style.cursor = store.get().hover ? 'pointer' : 'default' })
+
+const HIGHLIGHT = '#ff3b30'
+let lastFrame = performance.now()
+
+function frame(nowMs: number) {
+  const dt = Math.min(0.1, (nowMs - lastFrame) / 1000)
+  lastFrame = nowMs
   const d = new Date()
   const str = formatHHMM(d)
   if (str !== text) rebuild(str) // minute rollover: only changed groups rebuild, trace restarts
   applyCounts()
   const t = minuteProgress(d)
 
-  const dpr = window.devicePixelRatio || 1
-  const w = canvas.width, h = canvas.height
-  ctx.fillStyle = '#000'
-  ctx.fillRect(0, 0, w, h)
-  const scale = (0.85 * w) / WIDTH
-  ctx.save()
-  ctx.translate(w / 2, h / 2)
-  ctx.scale(scale, scale)
-  ctx.lineJoin = 'round'
-
-  for (const c of chains) {
+  // geometry of every drawn circle at time t
+  drawn = []
+  const centresOf = chains.map((c, ci) => {
     const centres = chainCentres(c.terms, t, c.count)
-    ctx.lineWidth = Math.max(0.5, dpr) / scale
+    for (let i = 0; i < c.count; i++) {
+      const term = c.terms[i]
+      drawn.push({ id: circleId(ci, term.freq), chain: ci, group: c.key, freq: term.freq, r: term.amp, cx: centres[i].x, cy: centres[i].y, tipX: centres[i + 1].x, tipY: centres[i + 1].y })
+    }
+    return centres
+  })
+  if (tableDirty) { table.render(drawn); tableDirty = false }
+
+  // follow the selected circle; if it no longer exists (e.g. after a rollover) the follow ends
+  const selId = store.get().selected
+  if (selId) {
+    const sel = drawn.find((c) => c.id === selId)
+    if (sel) cam = followStep(cam, { x: sel.cx, y: sel.cy }, zoomGoal, dt)
+    else store.select(null)
+  }
+
+  const dpr = window.devicePixelRatio || 1
+  ctx.setTransform(1, 0, 0, 1, 0, 0)
+  ctx.fillStyle = '#000'
+  ctx.fillRect(0, 0, canvas.width, canvas.height)
+  const scale = baseScale() * cam.zoom // css px per world unit
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+  ctx.translate(cssW / 2, cssH / 2)
+  ctx.scale(scale, scale)
+  ctx.translate(-cam.x, -cam.y)
+  ctx.lineJoin = 'round'
+  const px = 1 / scale // one css pixel in world units
+
+  chains.forEach((c, ci) => {
+    const centres = centresOf[ci]
+    ctx.lineWidth = px
     ctx.strokeStyle = 'rgba(255,255,255,0.2)'
     ctx.beginPath()
     for (let i = 0; i < centres.length - 1; i++) {
@@ -114,7 +238,7 @@ function frame() {
 
     // partial: only the trace so far; pen-up segments are not drawn
     const idx = Math.floor(t * c.samples)
-    ctx.lineWidth = Math.max(1.5, 2 * dpr) / scale
+    ctx.lineWidth = 2 * px
     ctx.strokeStyle = '#fff'
     ctx.beginPath()
     for (let i = 0; i < idx; i++) {
@@ -128,8 +252,19 @@ function frame() {
       ctx.lineTo(pen.x, pen.y)
     }
     ctx.stroke()
+  })
+
+  // hovered / followed circle: ring, radius arm and centre dot in the highlight colour
+  const { hover, selected } = store.get()
+  for (const id of new Set([hover, selected])) {
+    const c = id && drawn.find((x) => x.id === id)
+    if (!c) continue
+    ctx.strokeStyle = ctx.fillStyle = HIGHLIGHT
+    ctx.lineWidth = 2 * px
+    ctx.beginPath(); ctx.arc(c.cx, c.cy, c.r, 0, 2 * Math.PI); ctx.stroke()
+    ctx.beginPath(); ctx.moveTo(c.cx, c.cy); ctx.lineTo(c.tipX, c.tipY); ctx.stroke()
+    ctx.beginPath(); ctx.arc(c.cx, c.cy, 3 * px, 0, 2 * Math.PI); ctx.fill()
   }
-  ctx.restore()
   requestAnimationFrame(frame)
 }
 

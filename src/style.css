@@ -1,6 +1,25 @@
-:root { color-scheme: dark; --bg: #000; --ink: #f4f4f4; }
+:root { color-scheme: dark; --bg: #000; --ink: #f4f4f4; --hl: #ff3b30; }
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); overflow: hidden; font: 14px system-ui, sans-serif; }
-#app { height: 100%; }
-#c { display: block; width: 100%; height: 100%; }
-#ctl { position: fixed; left: 12px; bottom: 12px; display: flex; gap: 12px; align-items: center; opacity: 0.8; }
-#ctl input { width: 220px; }
+#app { height: 100%; display: flex; }
+#stage { position: relative; flex: 1; min-width: 0; }
+#c { display: block; width: 100%; height: 100%; touch-action: none; }
+#ctl { position: absolute; left: 12px; bottom: 12px; display: flex; flex-wrap: wrap; gap: 12px; align-items: center; opacity: 0.85; }
+#ctl input[type=range] { width: 180px; }
+#ptoggle { display: none; }
+
+#panel { width: 300px; overflow: auto; border-left: 1px solid #333; background: #0a0a0a; font-variant-numeric: tabular-nums; }
+#panel table { width: 100%; border-collapse: collapse; }
+#panel th { position: sticky; top: 0; background: #151515; text-align: right; padding: 4px 8px; font-weight: 600; }
+#panel td { text-align: right; padding: 2px 8px; }
+#panel th:nth-child(2), #panel td:nth-child(2) { text-align: left; }
+#panel tbody tr { cursor: pointer; }
+#panel tr.hover { background: #2a1210; }
+#panel tr.sel { background: var(--hl); color: #000; }
+
+@media (max-width: 700px) {
+  #ptoggle { display: inline-block; }
+  #panel { display: none; position: fixed; left: 0; right: 0; bottom: 0; height: 45vh; width: auto; border-left: 0; border-top: 1px solid #333; }
+  body.panel-open #panel { display: block; }
+  body.panel-open #ctl { bottom: calc(45vh + 12px); }
+  #ctl input[type=range] { width: 120px; }
+}
