@@ -33,8 +33,7 @@ export function createTable(root: HTMLElement, store: SelectionStore) {
   }
 
   function paint() {
-    const { hover, hoverSource, selected } = store.get()
-    root.style.setProperty('--hover-rgb', hoverSource === 'table' ? '59,130,246' : '34,197,94')
+    const { hover, selected } = store.get()
     for (const [id, tr] of rows) {
       tr.classList.toggle('hover', id === hover)
       tr.classList.toggle('sel', id === selected)
@@ -48,7 +47,7 @@ export function createTable(root: HTMLElement, store: SelectionStore) {
       if (!a) break
       for (const tr of [order[h - d], order[h + d]]) {
         if (!tr || chainOf[order.indexOf(tr)] !== chainOf[h] || tr.classList.contains('sel')) continue
-        tr.style.background = `rgba(var(--hover-rgb),${(a * 0.6).toFixed(3)})`
+        tr.style.background = `rgba(255,59,48,${(a * 0.6).toFixed(3)})`
         tinted.push(tr)
       }
     }
@@ -57,7 +56,7 @@ export function createTable(root: HTMLElement, store: SelectionStore) {
   }
 
   const idOf = (e: Event) => (e.target as HTMLElement).closest<HTMLElement>('tr[data-id]')?.dataset.id ?? null
-  tbody.addEventListener('mouseover', (e) => store.setHover(idOf(e), 'table'))
+  tbody.addEventListener('mouseover', (e) => store.setHover(idOf(e)))
   tbody.addEventListener('mouseleave', () => store.setHover(null))
   tbody.addEventListener('click', (e) => { const id = idOf(e); if (id) store.toggleSelect(id) })
   store.subscribe(paint)

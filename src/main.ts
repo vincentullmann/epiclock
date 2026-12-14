@@ -141,7 +141,7 @@ canvas.addEventListener('pointermove', (e) => {
   const p = local(e)
   const prev = pointers.get(e.pointerId)
   if (!prev) {
-    if (e.pointerType === 'mouse') store.setHover(pickAt(p)?.id ?? null, 'canvas')
+    if (e.pointerType === 'mouse') store.setHover(pickAt(p)?.id ?? null)
     return
   }
   if (pointers.size === 1) {
@@ -193,8 +193,7 @@ store.subscribe((s) => {
 })
 canvas.addEventListener('pointermove', () => { canvas.style.cursor = store.get().hover ? 'pointer' : 'default' })
 
-const HIGHLIGHT = '#ff3b30' // followed circle
-const HOVER_COLOR = { table: '#3b82f6', canvas: '#22c55e' } // hover from the table row (blue) / the circle line (green)
+const HIGHLIGHT = '#ff3b30'
 
 // pause: freeze the clock; on resume the lost time is subtracted so the clock continues where it stopped
 let pausedAt: number | null = null
@@ -290,7 +289,7 @@ function frame(nowMs: number) {
   })
 
   // hovered circle at full strength, its neighbours in radius order fading out; the followed circle at full strength
-  const { hover, hoverSource, selected } = store.get()
+  const { hover, selected } = store.get()
   const strength = new Map<string, number>()
   const hi = hover ? order.findIndex((c) => c.id === hover) : -1
   if (hi >= 0) {
@@ -302,10 +301,11 @@ function frame(nowMs: number) {
   }
   if (selected) strength.set(selected, 1)
   const byId = new Map(drawn.map((c) => [c.id, c]))
+  ctx.fillStyle = HIGHLIGHT
+  ctx.strokeStyle = HIGHLIGHT
   for (const [id, a] of strength) {
     const c = byId.get(id)
     if (!c) continue
-    ctx.fillStyle = ctx.strokeStyle = id === selected ? HIGHLIGHT : HOVER_COLOR[hoverSource]
     ctx.globalAlpha = a
     ctx.lineWidth = 2 * px
     ctx.beginPath(); ctx.arc(c.cx, c.cy, c.r, 0, 2 * Math.PI); ctx.stroke()
