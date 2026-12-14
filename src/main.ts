@@ -42,7 +42,7 @@ let cam: Camera = fitCamera()
 let zoomGoal: number | null = null
 let drawn: DrawnCircle[] = []
 let tableDirty = true
-let order: DrawnCircle[] = [] // drawn circles by radius, descending: the table's order
+let order: DrawnCircle[] = [] // the table's order: by group, then radius descending
 let cssW = 1, cssH = 1
 const baseScale = () => (0.85 * cssW) / WIDTH // px per world unit at zoom 1
 
@@ -173,10 +173,11 @@ window.addEventListener('keydown', (e) => {
   const step = e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : 0
   if (!step || !order.length) return
   e.preventDefault()
-  // jump one circle up (bigger) / down (smaller) in the table order, from the followed or hovered circle
+  // jump one circle up (bigger) / down (smaller) within the group, from the followed or hovered circle
   const cur = order.findIndex((c) => c.id === (store.get().selected ?? store.get().hover))
-  const next = cur < 0 ? (step > 0 ? 0 : order.length - 1) : Math.min(order.length - 1, Math.max(0, cur + step))
-  store.select(order[next].id)
+  if (cur < 0) { store.select(order[step > 0 ? 0 : order.length - 1].id); return }
+  const next = order[cur + step]
+  if (next && next.chain === order[cur].chain) store.select(next.id) // stays within the group
 })
 
 // selecting a circle sets the zoom to frame it; the follow itself runs per frame
@@ -209,7 +210,7 @@ function frame(nowMs: number) {
     }
     return centres
   })
-  if (tableDirty) { table.render(drawn); order = [...drawn].sort((a, b) => b.r - a.r); tableDirty = false }
+  if (tableDirty) { table.render(drawn); order = [...drawn].sort((a, b) => a.chain - b.chain || b.r - a.r); tableDirty = false }
 
   // follow the selected circle; if it no longer exists (e.g. after a rollover) the follow ends
   const selId = store.get().selected
@@ -274,7 +275,7 @@ function frame(nowMs: number) {
     for (let k = -8; k <= 8; k++) {
       const c = order[hi + k]
       const a = c && falloff(k)
-      if (c && a) strength.set(c.id, a)
+      if (c && a && c.chain === order[hi].chain) strength.set(c.id, a) // neighbours stay within the group
     }
   }
   if (selected) strength.set(selected, 1)

@@ -3,26 +3,32 @@ import type { SelectionStore } from './store.ts'
 
 /** Side table of every drawn circle, sorted by radius. Thin DOM layer over the shared selection store. */
 export function createTable(root: HTMLElement, store: SelectionStore) {
-  root.innerHTML = `<table><thead><tr><th>#</th><th>group</th><th>radius</th><th title="signed revolutions per minute; + = clockwise">rpm</th></tr></thead><tbody></tbody></table>`
+  root.innerHTML = `<table><thead><tr><th>group</th><th>#</th><th>radius</th><th title="signed revolutions per minute; + = clockwise">rpm</th></tr></thead><tbody></tbody></table>`
   const tbody = root.querySelector('tbody')!
   const rows = new Map<string, HTMLTableRowElement>()
   let order: HTMLTableRowElement[] = []
+  let chainOf: number[] = []
   let tinted: HTMLTableRowElement[] = []
 
   function render(circles: DrawnCircle[], periodSec = 60) {
-    const sorted = [...circles].sort((a, b) => b.r - a.r)
+    // grouped left to right, biggest circle first within each group
+    const sorted = [...circles].sort((a, b) => a.chain - b.chain || b.r - a.r)
+    const rank = new Map<number, number>()
     rows.clear()
     tinted = []
     const frag = document.createDocumentFragment()
-    sorted.forEach((c, i) => {
+    sorted.forEach((c) => {
+      const n = (rank.get(c.chain) ?? 0) + 1
+      rank.set(c.chain, n)
       const tr = document.createElement('tr')
       tr.dataset.id = c.id
-      tr.innerHTML = `<td>${i + 1}</td><td>${c.group}</td><td>${c.r.toFixed(1)}</td><td>${rpm(c.freq, periodSec)}</td>`
+      tr.innerHTML = `<td>${c.group}</td><td>${n}</td><td>${c.r.toFixed(1)}</td><td>${rpm(c.freq, periodSec)}</td>`
       rows.set(c.id, tr)
       frag.append(tr)
     })
     tbody.replaceChildren(frag)
     order = sorted.map((c) => rows.get(c.id)!)
+    chainOf = sorted.map((c) => c.chain)
     paint()
   }
 
@@ -40,7 +46,7 @@ export function createTable(root: HTMLElement, store: SelectionStore) {
       const a = falloff(d)
       if (!a) break
       for (const tr of [order[h - d], order[h + d]]) {
-        if (!tr || tr.classList.contains('sel')) continue
+        if (!tr || chainOf[order.indexOf(tr)] !== chainOf[h] || tr.classList.contains('sel')) continue
         tr.style.background = `rgba(255,59,48,${(a * 0.6).toFixed(3)})`
         tinted.push(tr)
       }
