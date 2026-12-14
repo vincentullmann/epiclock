@@ -1,8 +1,10 @@
 /** Hover + selection ("follow") state shared by the canvas and the side table. Ids come from circleId(). */
-export interface SelectionState { hover: string | null; selected: string | null }
+/** Where a hover came from: the table (shown blue) or the circle line on the canvas (shown green). */
+export type HoverSource = 'table' | 'canvas'
+export interface SelectionState { hover: string | null; hoverSource: HoverSource; selected: string | null }
 
 export function createSelectionStore() {
-  const state: SelectionState = { hover: null, selected: null }
+  const state: SelectionState = { hover: null, hoverSource: 'table', selected: null }
   const subs = new Set<(s: Readonly<SelectionState>) => void>()
   const emit = () => subs.forEach((f) => f(state))
   return {
@@ -11,9 +13,10 @@ export function createSelectionStore() {
       subs.add(f)
       return () => subs.delete(f)
     },
-    setHover(id: string | null) {
-      if (state.hover === id) return
+    setHover(id: string | null, source: HoverSource = state.hoverSource) {
+      if (state.hover === id && (id === null || state.hoverSource === source)) return
       state.hover = id
+      state.hoverSource = source
       emit()
     },
     select(id: string | null) {
