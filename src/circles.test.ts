@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { circleId, pickCircle, rpm, type DrawnCircle } from './circles.ts'
+import { circleId, falloff, pickCircle, rpm, type DrawnCircle } from './circles.ts'
 import { createSelectionStore } from './store.ts'
 
 const circ = (id: string, cx: number, cy: number, r: number): DrawnCircle =>
@@ -12,8 +12,15 @@ describe('circles', () => {
     expect(rpm(2, 1)).toBe(120)
     expect(rpm(-1, 1)).toBe(-60)
   })
-  it('circleId is stable per chain+freq', () => {
-    expect(circleId(1, -3)).toBe('1:-3')
+  it('circleId is chain + rank', () => {
+    expect(circleId(1, 3)).toBe('1:3')
+  })
+  it('falloff: full at 0, decaying and symmetric, zero far away', () => {
+    expect(falloff(0)).toBe(1)
+    expect(falloff(1)).toBeCloseTo(0.55)
+    expect(falloff(-2)).toBe(falloff(2))
+    expect(falloff(1)).toBeGreaterThan(falloff(2))
+    expect(falloff(10)).toBe(0)
   })
   it('picks the nearest ring within tolerance', () => {
     const cs = [circ('a', 0, 0, 100), circ('b', 0, 0, 104)]

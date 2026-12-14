@@ -2,7 +2,7 @@ import './style.css'
 import opentype from 'opentype.js'
 import { buildChain, contourLength, groupRanges, splitBudget, type Chain, type ChainMode } from './chains.ts'
 import { followStep, followZoomFor, fitCamera, panBy, zoomAt, type Camera } from './camera.ts'
-import { circleId, pickCircle, type DrawnCircle } from './circles.ts'
+import { circleId, falloff, pickCircle, type DrawnCircle } from './circles.ts'
 import { chain as chainCentres, evaluate } from './dft.ts'
 import { commandsToContours, normalize, type Contours, type PathCommand } from './path.ts'
 import { createSelectionStore } from './store.ts'
@@ -42,6 +42,7 @@ let cam: Camera = fitCamera()
 let zoomGoal: number | null = null
 let drawn: DrawnCircle[] = []
 let tableDirty = true
+let order: DrawnCircle[] = [] // drawn circles by radius, descending: the table's order
 let cssW = 1, cssH = 1
 const baseScale = () => (0.85 * cssW) / WIDTH // px per world unit at zoom 1
 
@@ -123,7 +124,8 @@ function release() { zoomGoal = null; store.select(null) }
 
 canvas.addEventListener('wheel', (e) => {
   e.preventDefault()
-  const p = local(e)
+  // while following, zoom about the viewport centre (the followed circle) so the zoom does not fight the follow
+  const p = store.get().selected ? { x: cssW / 2, y: cssH / 2 } : local(e)
   cam = zoomAt(cam, Math.exp(-e.deltaY * 0.0015), p.x, p.y, baseScale(), cssW, cssH)
   zoomGoal = null
 }, { passive: false })
@@ -147,10 +149,11 @@ canvas.addEventListener('pointermove', (e) => {
   } else if (pointers.size === 2) {
     const other = [...pointers.entries()].find(([id]) => id !== e.pointerId)![1]
     const d0 = Math.hypot(prev.x - other.x, prev.y - other.y), d1 = Math.hypot(p.x - other.x, p.y - other.y)
-    const mid = { x: (p.x + other.x) / 2, y: (p.y + other.y) / 2 }
+    const following = store.get().selected !== null
+    const mid = following ? { x: cssW / 2, y: cssH / 2 } : { x: (p.x + other.x) / 2, y: (p.y + other.y) / 2 }
     const midPrev = { x: (prev.x + other.x) / 2, y: (prev.y + other.y) / 2 }
     if (d0 > 0) cam = zoomAt(cam, d1 / d0, mid.x, mid.y, baseScale(), cssW, cssH)
-    cam = panBy(cam, mid.x - midPrev.x, mid.y - midPrev.y, baseScale())
+    if (!following) cam = panBy(cam, mid.x - midPrev.x, mid.y - midPrev.y, baseScale())
     zoomGoal = null
   }
   pointers.set(e.pointerId, p)
@@ -165,7 +168,16 @@ const up = (e: PointerEvent) => {
 canvas.addEventListener('pointerup', up)
 canvas.addEventListener('pointercancel', (e) => pointers.delete(e.pointerId))
 canvas.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') store.setHover(null) })
-window.addEventListener('keydown', (e) => { if (e.key === 'Escape') release() })
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') release()
+  const step = e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : 0
+  if (!step || !order.length) return
+  e.preventDefault()
+  // jump one circle up (bigger) / down (smaller) in the table order, from the followed or hovered circle
+  const cur = order.findIndex((c) => c.id === (store.get().selected ?? store.get().hover))
+  const next = cur < 0 ? (step > 0 ? 0 : order.length - 1) : Math.min(order.length - 1, Math.max(0, cur + step))
+  store.select(order[next].id)
+})
 
 // selecting a circle sets the zoom to frame it; the follow itself runs per frame
 store.subscribe((s) => {
@@ -193,11 +205,11 @@ function frame(nowMs: number) {
     const centres = chainCentres(c.terms, t, c.count)
     for (let i = 0; i < c.count; i++) {
       const term = c.terms[i]
-      drawn.push({ id: circleId(ci, term.freq), chain: ci, group: c.key, freq: term.freq, r: term.amp, cx: centres[i].x, cy: centres[i].y, tipX: centres[i + 1].x, tipY: centres[i + 1].y })
+      drawn.push({ id: circleId(ci, i), chain: ci, group: c.key, freq: term.freq, r: term.amp, cx: centres[i].x, cy: centres[i].y, tipX: centres[i + 1].x, tipY: centres[i + 1].y })
     }
     return centres
   })
-  if (tableDirty) { table.render(drawn); tableDirty = false }
+  if (tableDirty) { table.render(drawn); order = [...drawn].sort((a, b) => b.r - a.r); tableDirty = false }
 
   // follow the selected circle; if it no longer exists (e.g. after a rollover) the follow ends
   const selId = store.get().selected
@@ -254,17 +266,31 @@ function frame(nowMs: number) {
     ctx.stroke()
   })
 
-  // hovered / followed circle: ring, radius arm and centre dot in the highlight colour
+  // hovered circle at full strength, its neighbours in radius order fading out; the followed circle at full strength
   const { hover, selected } = store.get()
-  for (const id of new Set([hover, selected])) {
-    const c = id && drawn.find((x) => x.id === id)
+  const strength = new Map<string, number>()
+  const hi = hover ? order.findIndex((c) => c.id === hover) : -1
+  if (hi >= 0) {
+    for (let k = -8; k <= 8; k++) {
+      const c = order[hi + k]
+      const a = c && falloff(k)
+      if (c && a) strength.set(c.id, a)
+    }
+  }
+  if (selected) strength.set(selected, 1)
+  const byId = new Map(drawn.map((c) => [c.id, c]))
+  ctx.fillStyle = HIGHLIGHT
+  ctx.strokeStyle = HIGHLIGHT
+  for (const [id, a] of strength) {
+    const c = byId.get(id)
     if (!c) continue
-    ctx.strokeStyle = ctx.fillStyle = HIGHLIGHT
+    ctx.globalAlpha = a
     ctx.lineWidth = 2 * px
     ctx.beginPath(); ctx.arc(c.cx, c.cy, c.r, 0, 2 * Math.PI); ctx.stroke()
     ctx.beginPath(); ctx.moveTo(c.cx, c.cy); ctx.lineTo(c.tipX, c.tipY); ctx.stroke()
     ctx.beginPath(); ctx.arc(c.cx, c.cy, 3 * px, 0, 2 * Math.PI); ctx.fill()
   }
+  ctx.globalAlpha = 1
   requestAnimationFrame(frame)
 }
 

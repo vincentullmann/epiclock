@@ -11,8 +11,18 @@ export interface DrawnCircle {
   tipY: number
 }
 
-/** Stable identity of an epicycle: its chain and frequency (radius rank changes across rollovers). */
-export const circleId = (chain: number, freq: number) => `${chain}:${freq}`
+/**
+ * Identity of an epicycle: its chain and radius rank within it. Rank (not frequency) survives
+ * minute rollovers: a new string reshuffles which frequencies are big, but rank k always exists
+ * while the chain draws more than k circles.
+ */
+export const circleId = (chain: number, rank: number) => `${chain}:${rank}`
+
+/** Highlight strength for a circle `d` places away (in radius order) from the hovered one: 1, .55, .3, .17, .09, then 0. */
+export function falloff(d: number): number {
+  const a = 0.55 ** Math.abs(d)
+  return a < 0.07 ? 0 : a
+}
 
 /**
  * Signed revolutions per minute for frequency k on a loop of `periodSec` seconds.
